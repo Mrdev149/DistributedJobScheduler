@@ -13,17 +13,29 @@ public interface JobRunRepository extends JpaRepository<JobRun, Long> {
 	List<JobRun> findAllForJob(@Param("jobId") Long jobId);
 
 	@Modifying
-	@Query(value = "UPDATE job_run SET status = 'RUNNING', started_at = now() " +
-			"WHERE id = :runId AND status = 'PENDING'", nativeQuery = true)
-	int markRunning(@Param("runId") Long runId);
+	@Query(value = "UPDATE job_run SET status = 'RUNNING', started_at = now(), finished_at = NULL, " +
+			"attempt = CASE WHEN status = 'FAILED' THEN attempt + 1 ELSE attempt END, " +
+			"worker_id = :workerId, lease_expires_at = now() + (:leaseSeconds * interval '1 second') " +
+			"WHERE id = :runId AND status IN ('PENDING', 'FAILED')", nativeQuery = true)
+	int markRunning(@Param("runId") Long runId, @Param("workerId") String workerId,
+			@Param("leaseSeconds") int leaseSeconds);
+
+	@Query(value = "SELECT attempt FROM job_run WHERE id = :runId", nativeQuery = true)
+	Integer findAttempt(@Param("runId") Long runId);
 
 	@Modifying
-	@Query(value = "UPDATE job_run SET status = 'SUCCESS', finished_at = now(), error_message = NULL " +
+	@Query(value = "UPDATE job_run SET status = 'SUCCESS', finished_at = now(), lease_expires_at = NULL, error_message = NULL " +
 			"WHERE id = :runId AND status = 'RUNNING'", nativeQuery = true)
 	int markSuccess(@Param("runId") Long runId);
 
 	@Modifying
-	@Query(value = "UPDATE job_run SET status = 'FAILED', finished_at = now(), error_message = :errorMessage " +
+	@Query(value = "UPDATE job_run SET status = 'FAILED', finished_at = now(), lease_expires_at = NULL, error_message = :errorMessage " +
 			"WHERE id = :runId AND status = 'RUNNING'", nativeQuery = true)
 	int markFailed(@Param("runId") Long runId, @Param("errorMessage") String errorMessage);
+
+	@Modifying
+	@Query(value = "UPDATE job_run SET status = 'DEAD', finished_at = now(), lease_expires_at = NULL, " +
+			"error_message = COALESCE(CAST(:errorMessage AS text), error_message) " +
+			"WHERE id = :runId AND status IN ('FAILED', 'RUNNING')", nativeQuery = true)
+	int markDead(@Param("runId") Long runId, @Param("errorMessage") String errorMessage);
 }

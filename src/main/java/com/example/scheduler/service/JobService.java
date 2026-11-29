@@ -2,10 +2,8 @@ package com.example.scheduler.service;
 
 import com.example.scheduler.domain.Job;
 import com.example.scheduler.domain.JobRun;
-import com.example.scheduler.domain.JobRunStatus;
 import com.example.scheduler.domain.JobStatus;
 import com.example.scheduler.domain.ScheduleType;
-import com.example.scheduler.domain.ScheduledExecution;
 import com.example.scheduler.dto.CreateJobRequest;
 import com.example.scheduler.dto.JobResponse;
 import com.example.scheduler.dto.JobRunResponse;
@@ -22,9 +20,6 @@ import java.util.List;
 
 @Service
 public class JobService {
-	private static final int CLAIM_BATCH_SIZE = 100;
-	private static final int MAX_ERROR_MESSAGE_LENGTH = 2000;
-
 	private final JobRepository jobRepository;
 	private final JobRunRepository jobRunRepository;
 
@@ -115,47 +110,6 @@ public class JobService {
 		return jobRunRepository.findAllForJob(jobId).stream()
 				.map(JobService::toJobRunResponse)
 				.toList();
-	}
-
-	@Transactional
-	public List<ScheduledExecution> claimDueJobs() {
-		List<Job> dueJobs = jobRepository.findDueJobs(CLAIM_BATCH_SIZE);
-		return dueJobs.stream().map(job -> {
-			Instant scheduledFor = job.getNextRunAt();
-			JobRun run = new JobRun();
-			run.setJob(job);
-			run.setScheduledFor(scheduledFor);
-			run.setStatus(JobRunStatus.PENDING);
-			run.setAttempt(1);
-			JobRun savedRun = jobRunRepository.save(run);
-
-			if (job.getScheduleType() == ScheduleType.ONCE) {
-				job.setStatus(JobStatus.COMPLETED);
-			} else {
-				job.setNextRunAt(scheduledFor.plusSeconds(job.getIntervalSeconds()));
-			}
-			return new ScheduledExecution(savedRun.getId(), job.getId(), job.getTargetUrl(),
-					job.getPayload(), job.getTimeoutSeconds());
-		}).toList();
-	}
-
-	@Transactional
-	public boolean markRunRunning(long runId) {
-		return jobRunRepository.markRunning(runId) == 1;
-	}
-
-	@Transactional
-	public void markRunSuccess(long runId) {
-		jobRunRepository.markSuccess(runId);
-	}
-
-	@Transactional
-	public void markRunFailed(long runId, String errorMessage) {
-		String safeMessage = errorMessage == null ? "Webhook request failed" : errorMessage;
-		if (safeMessage.length() > MAX_ERROR_MESSAGE_LENGTH) {
-			safeMessage = safeMessage.substring(0, MAX_ERROR_MESSAGE_LENGTH);
-		}
-		jobRunRepository.markFailed(runId, safeMessage);
 	}
 
 	private Job findJob(long id) {

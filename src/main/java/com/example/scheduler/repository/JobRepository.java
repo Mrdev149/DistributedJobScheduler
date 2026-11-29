@@ -16,5 +16,5 @@ public interface JobRepository extends JpaRepository<Job, Long> {
 
 	@Query(value = "SELECT * FROM job WHERE status = 'ACTIVE' AND next_run_at <= now() " +
 			"ORDER BY next_run_at, id LIMIT :batchSize FOR UPDATE SKIP LOCKED", nativeQuery = true)
-	List<Job> findDueJobs(@Param("batchSize") int batchSize);
+	List<Job> claimDueJobs(@Param("batchSize") int batchSize);
 }

@@ -34,6 +34,9 @@ public class JobRun {
 	@Column(name = "finished_at")
 	private Instant finishedAt;
 
+	@Column(name = "lease_expires_at")
+	private Instant leaseExpiresAt;
+
 	@Enumerated(EnumType.STRING)
 	@Column(nullable = false, length = 20)
 	private JobRunStatus status;
@@ -88,6 +91,14 @@ public class JobRun {
 
 	public void setFinishedAt(Instant finishedAt) {
 		this.finishedAt = finishedAt;
+	}
+
+	public Instant getLeaseExpiresAt() {
+		return leaseExpiresAt;
+	}
+
+	public void setLeaseExpiresAt(Instant leaseExpiresAt) {
+		this.leaseExpiresAt = leaseExpiresAt;
 	}
 
 	public JobRunStatus getStatus() {

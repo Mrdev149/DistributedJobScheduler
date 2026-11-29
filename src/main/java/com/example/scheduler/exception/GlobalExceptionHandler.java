@@ -2,6 +2,8 @@ package com.example.scheduler.exception;
 
 import com.example.scheduler.dto.ErrorResponse;
 import jakarta.validation.ConstraintViolationException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -9,11 +11,13 @@ import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import java.time.Instant;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+	private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 	@ExceptionHandler({InvalidJobRequestException.class, HttpMessageNotReadableException.class,
 			MethodArgumentNotValidException.class, ConstraintViolationException.class})
 	public ResponseEntity<ErrorResponse> handleBadRequest(Exception exception) {
@@ -28,6 +32,11 @@ public class GlobalExceptionHandler {
 		return error(HttpStatus.NOT_FOUND, exception.getMessage());
 	}
 
+	@ExceptionHandler(NoResourceFoundException.class)
+	public ResponseEntity<ErrorResponse> handleNoResourceFound(NoResourceFoundException exception) {
+		return error(HttpStatus.NOT_FOUND, "The requested resource was not found");
+	}
+
 	@ExceptionHandler({ConflictException.class, DataIntegrityViolationException.class})
 	public ResponseEntity<ErrorResponse> handleConflict(Exception exception) {
 		String message = exception instanceof ConflictException
@@ -38,6 +47,7 @@ public class GlobalExceptionHandler {
 
 	@ExceptionHandler(Exception.class)
 	public ResponseEntity<ErrorResponse> handleUnexpectedError(Exception exception) {
+		log.error("Unexpected error", exception);
 		return error(HttpStatus.INTERNAL_SERVER_ERROR, "An unexpected error occurred");
 	}
 

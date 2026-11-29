@@ -1,10 +1,12 @@
 package com.example.scheduler.infrastructure;
 
 import com.example.scheduler.service.JobProcessingService;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 @Component
+@ConditionalOnProperty(name = "scheduler.kafka.enabled", havingValue = "true", matchIfMissing = true)
 public class SchedulerLoop {
 	private final JobProcessingService jobProcessingService;
 

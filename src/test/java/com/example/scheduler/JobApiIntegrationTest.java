@@ -1,22 +1,23 @@
 package com.example.scheduler;
 
 import com.example.scheduler.domain.Job;
+import com.example.scheduler.domain.JobDueMessage;
 import com.example.scheduler.domain.JobRun;
-import com.example.scheduler.dto.CreateJobRequest;
 import com.example.scheduler.domain.ScheduleType;
+import com.example.scheduler.dto.CreateJobRequest;
 import com.example.scheduler.repository.JobRepository;
 import com.example.scheduler.repository.JobRunRepository;
-import com.example.scheduler.service.JobExecutor;
+import com.example.scheduler.service.ClaimService;
+import com.example.scheduler.service.RunStateService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.Timeout;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
@@ -24,16 +25,12 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.containers.PostgreSQLContainer;
 
-import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.Mockito.reset;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.timeout;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -41,8 +38,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @Testcontainers(disabledWithoutDocker = true)
-@SpringBootTest
+@SpringBootTest(properties = "scheduler.kafka.enabled=false")
 @AutoConfigureMockMvc
+@ActiveProfiles("test")
 class JobApiIntegrationTest {
 	@Container
 	static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
@@ -66,19 +64,20 @@ class JobApiIntegrationTest {
 	@Autowired
 	private JobRunRepository jobRunRepository;
 
-	@MockitoBean
-	private JobExecutor jobExecutor;
+	@Autowired
+	private ClaimService claimService;
+
+	@Autowired
+	private RunStateService runStateService;
 
 	@BeforeEach
 	void clearDatabase() {
 		jobRunRepository.deleteAll();
 		jobRepository.deleteAll();
-		reset(jobExecutor);
 	}
 
 	@Test
-	@Timeout(60)
-	void onceJobScheduledThirtySecondsAheadRunsOnceAndCompletes() throws Exception {
+	void claimingDueOnceJobCreatesPendingRunAndCompletesTheJob() throws Exception {
 		Instant runAt = Instant.now().plusSeconds(30);
 		CreateJobRequest request = new CreateJobRequest("tenant-a", "acceptance-job", ScheduleType.ONCE,
 				runAt, null, null, "https://example.test/hook", "{}", null, null);
@@ -91,21 +90,42 @@ class JobApiIntegrationTest {
 		JsonNode response = objectMapper.readTree(responseBody);
 		long jobId = response.get("id").asLong();
 
-		long deadline = System.nanoTime() + Duration.ofSeconds(45).toNanos();
-		List<JobRun> runs = List.of();
-		while (System.nanoTime() < deadline) {
-			runs = jobRunRepository.findAllForJob(jobId);
-			if (runs.size() == 1 && "SUCCESS".equals(runs.getFirst().getStatus().name())) {
-				break;
-			}
-			Thread.sleep(250);
-		}
-
-		assertEquals(1, runs.size());
-		assertEquals("SUCCESS", runs.getFirst().getStatus().name());
 		Job job = jobRepository.findById(jobId).orElseThrow();
-		assertEquals("COMPLETED", job.getStatus().name());
-		verify(jobExecutor, timeout(1000)).execute(org.mockito.ArgumentMatchers.any());
+		job.setNextRunAt(Instant.now().minusSeconds(1));
+		jobRepository.save(job);
+		List<JobDueMessage> messages = claimService.claimDueJobs();
+
+		assertEquals(1, messages.size());
+		assertEquals(jobId, messages.getFirst().jobId());
+		assertEquals(3, messages.getFirst().maxRetries());
+		List<JobRun> runs = jobRunRepository.findAllForJob(jobId);
+		assertEquals(1, runs.size());
+		assertEquals("PENDING", runs.getFirst().getStatus().name());
+		long runId = runs.getFirst().getId();
+		assertEquals(1, runStateService.markRunning(runId).orElseThrow());
+		assertTrue(runStateService.markFailed(runId, "retryable failure"));
+		assertEquals(2, runStateService.markRunning(runId).orElseThrow());
+		assertTrue(runStateService.markDead(runId, null));
+		JobRun deadRun = jobRunRepository.findAllForJob(jobId).getFirst();
+		assertEquals("DEAD", deadRun.getStatus().name());
+		assertEquals(2, deadRun.getAttempt());
+		assertEquals("retryable failure", deadRun.getErrorMessage());
+		assertEquals("COMPLETED", jobRepository.findById(jobId).orElseThrow().getStatus().name());
+	}
+
+	@Test
+	void testWebhookEndpointSupportsAConfigurableFailureRate() throws Exception {
+		for (String body : new String[] {"{}", "{\"n\":1}", null}) {
+			assertWebhookResponse(0, body, 200);
+			assertWebhookResponse(100, body, 500);
+		}
+	}
+
+	@Test
+	void unknownPathsReturnNotFound() throws Exception {
+		mockMvc.perform(get("/missing-path"))
+				.andExpect(status().isNotFound())
+				.andExpect(jsonPath("$.status").value(404));
 	}
 
 	@Test
@@ -153,5 +173,13 @@ class JobApiIntegrationTest {
 				.andExpect(status().isOk()).andExpect(jsonPath("$.status").value("CANCELLED"));
 		assertNotNull(jobRepository.findById(jobId).orElseThrow().getCreatedAt());
 		assertTrue(jobRunRepository.findAllForJob(jobId).isEmpty());
+	}
+
+	private void assertWebhookResponse(int failureRate, String body, int expectedStatus) throws Exception {
+		var request = post("/test/mock-webhook").param("failureRate", Integer.toString(failureRate));
+		if (body != null) {
+			request.contentType(MediaType.APPLICATION_JSON).content(body);
+		}
+		mockMvc.perform(request).andExpect(status().is(expectedStatus));
 	}
 }

@@ -1,6 +1,6 @@
 package com.example.scheduler.infrastructure;
 
-import com.example.scheduler.domain.ScheduledExecution;
+import com.example.scheduler.domain.JobDueMessage;
 import com.example.scheduler.service.JobExecutor;
 import com.example.scheduler.service.WebhookExecutionException;
 import org.springframework.http.MediaType;
@@ -15,9 +15,9 @@ import java.time.Duration;
 @Component
 public class HttpJobExecutor implements JobExecutor {
 	@Override
-	public void execute(ScheduledExecution execution) {
+	public void execute(JobDueMessage message) {
 		SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
-		Duration timeout = Duration.ofSeconds(execution.timeoutSeconds());
+		Duration timeout = Duration.ofSeconds(message.timeoutSeconds());
 		requestFactory.setConnectTimeout(timeout);
 		requestFactory.setReadTimeout(timeout);
 
@@ -26,9 +26,9 @@ public class HttpJobExecutor implements JobExecutor {
 					.requestFactory(requestFactory)
 					.build()
 					.post()
-					.uri(URI.create(execution.targetUrl()))
+					.uri(URI.create(message.targetUrl()))
 					.contentType(MediaType.APPLICATION_JSON)
-					.body(execution.payload() == null ? "" : execution.payload())
+					.body(message.payload() == null ? "" : message.payload())
 					.retrieve()
 					.toBodilessEntity();
 		} catch (RestClientResponseException exception) {

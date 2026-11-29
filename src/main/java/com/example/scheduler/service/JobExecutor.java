@@ -1,7 +1,7 @@
 package com.example.scheduler.service;
 
-import com.example.scheduler.domain.ScheduledExecution;
+import com.example.scheduler.domain.JobDueMessage;
 
 public interface JobExecutor {
-	void execute(ScheduledExecution execution);
+	void execute(JobDueMessage message);
 }

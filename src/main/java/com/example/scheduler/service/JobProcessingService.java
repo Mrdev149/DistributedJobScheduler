@@ -1,33 +1,23 @@
 package com.example.scheduler.service;
 
-import com.example.scheduler.domain.ScheduledExecution;
+import com.example.scheduler.domain.JobDueMessage;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 
 @Service
+@ConditionalOnProperty(name = "scheduler.kafka.enabled", havingValue = "true", matchIfMissing = true)
 public class JobProcessingService {
-	private final JobService jobService;
-	private final JobExecutor jobExecutor;
+	private final ClaimService claimService;
+	private final JobPublisher jobPublisher;
 
-	public JobProcessingService(JobService jobService, JobExecutor jobExecutor) {
-		this.jobService = jobService;
-		this.jobExecutor = jobExecutor;
+	public JobProcessingService(ClaimService claimService, JobPublisher jobPublisher) {
+		this.claimService = claimService;
+		this.jobPublisher = jobPublisher;
 	}
 
 	public void processDueJobs() {
-		for (ScheduledExecution execution : jobService.claimDueJobs()) {
-			if (!jobService.markRunRunning(execution.runId())) {
-				continue;
-			}
-			try {
-				jobExecutor.execute(execution);
-			} catch (RuntimeException exception) {
-				String errorMessage = exception instanceof WebhookExecutionException
-						? exception.getMessage()
-						: "Webhook request failed";
-				jobService.markRunFailed(execution.runId(), errorMessage);
-				continue;
-			}
-			jobService.markRunSuccess(execution.runId());
+		for (JobDueMessage message : claimService.claimDueJobs()) {
+			jobPublisher.publish(message);
 		}
 	}
 }

@@ -16,3 +16,28 @@ spring:
           time_zone: UTC
   jackson:
     time-zone: UTC
+  kafka:
+    bootstrap-servers: ${SPRING_KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:
+      acks: all
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
+      properties:
+        "enable.idempotence": true
+    consumer:
+      group-id: job-workers
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.springframework.kafka.support.serializer.JsonDeserializer
+      properties:
+        "spring.json.trusted.packages": com.example.scheduler.domain
+        "spring.json.value.default.type": com.example.scheduler.domain.JobDueMessage
+
+scheduler:
+  kafka:
+    enabled: ${SCHEDULER_KAFKA_ENABLED:true}
+    topic: job.due
+    retry-attempts: 4
+  worker:
+    id: ${SCHEDULER_WORKER_ID:}
+    lease-seconds: 300
