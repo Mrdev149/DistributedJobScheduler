@@ -5,9 +5,14 @@ import com.example.scheduler.domain.JobDueMessage;
 import com.example.scheduler.domain.JobRun;
 import com.example.scheduler.domain.JobRunStatus;
 import com.example.scheduler.domain.JobStatus;
+import com.example.scheduler.domain.OutboxEvent;
+import com.example.scheduler.domain.OutboxEventStatus;
 import com.example.scheduler.domain.ScheduleType;
 import com.example.scheduler.repository.JobRepository;
 import com.example.scheduler.repository.JobRunRepository;
+import com.example.scheduler.repository.OutboxEventRepository;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -20,16 +25,24 @@ public class ClaimService {
 
 	private final JobRepository jobRepository;
 	private final JobRunRepository jobRunRepository;
+	private final OutboxEventRepository outboxEventRepository;
+	private final ObjectMapper objectMapper;
+	private final String topic;
 
-	public ClaimService(JobRepository jobRepository, JobRunRepository jobRunRepository) {
+	public ClaimService(JobRepository jobRepository, JobRunRepository jobRunRepository,
+			OutboxEventRepository outboxEventRepository, ObjectMapper objectMapper,
+			@Value("${scheduler.kafka.topic:job.due}") String topic) {
 		this.jobRepository = jobRepository;
 		this.jobRunRepository = jobRunRepository;
+		this.outboxEventRepository = outboxEventRepository;
+		this.objectMapper = objectMapper;
+		this.topic = topic;
 	}
 
 	@Transactional
-	public List<JobDueMessage> claimDueJobs() {
+	public int claimDueJobs() {
 		List<Job> dueJobs = jobRepository.claimDueJobs(CLAIM_BATCH_SIZE);
-		return dueJobs.stream().map(job -> {
+		dueJobs.forEach(job -> {
 			Instant scheduledFor = job.getNextRunAt();
 			JobRun run = new JobRun();
 			run.setJob(job);
@@ -43,8 +56,16 @@ public class ClaimService {
 			} else {
 				job.setNextRunAt(scheduledFor.plusSeconds(job.getIntervalSeconds()));
 			}
-			return new JobDueMessage(savedRun.getId(), job.getId(), job.getTargetUrl(),
+			JobDueMessage message = new JobDueMessage(savedRun.getId(), job.getId(), job.getTargetUrl(),
 					job.getPayload(), job.getTimeoutSeconds(), job.getMaxRetries());
-		}).toList();
+			OutboxEvent event = new OutboxEvent();
+			event.setAggregateId(job.getId());
+			event.setTopic(topic);
+			event.setMessageKey(job.getId().toString());
+			event.setPayload(objectMapper.valueToTree(message));
+			event.setStatus(OutboxEventStatus.NEW);
+			outboxEventRepository.save(event);
+		});
+		return dueJobs.size();
 	}
 }

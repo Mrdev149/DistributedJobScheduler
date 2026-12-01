@@ -23,6 +23,10 @@ public interface JobRunRepository extends JpaRepository<JobRun, Long> {
 	@Query(value = "SELECT attempt FROM job_run WHERE id = :runId", nativeQuery = true)
 	Integer findAttempt(@Param("runId") Long runId);
 
+	@Query(value = "SELECT * FROM job_run WHERE status = 'RUNNING' AND lease_expires_at <= now() " +
+			"ORDER BY lease_expires_at, id LIMIT :batchSize FOR UPDATE SKIP LOCKED", nativeQuery = true)
+	List<JobRun> findExpiredRunsForRecovery(@Param("batchSize") int batchSize);
+
 	@Modifying
 	@Query(value = "UPDATE job_run SET status = 'SUCCESS', finished_at = now(), lease_expires_at = NULL, error_message = NULL " +
 			"WHERE id = :runId AND status = 'RUNNING'", nativeQuery = true)

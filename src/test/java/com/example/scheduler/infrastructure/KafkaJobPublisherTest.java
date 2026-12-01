@@ -22,9 +22,9 @@ class KafkaJobPublisherTest {
 		JobDueMessage message = new JobDueMessage(10L, 20L, "https://example.test/hook", "{}", 30, 3);
 		when(kafkaTemplate.send("job.due", "20", message))
 				.thenReturn(CompletableFuture.completedFuture(null));
-		KafkaJobPublisher publisher = new KafkaJobPublisher(kafkaTemplate, "job.due");
+		KafkaJobPublisher publisher = new KafkaJobPublisher(kafkaTemplate);
 
-		publisher.publish(message);
+		publisher.publish("job.due", "20", message);
 
 		verify(kafkaTemplate).send("job.due", "20", message);
 	}

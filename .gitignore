@@ -1,4 +1,6 @@
 HELP.md
+spec.pdf
+readme2.md
 target/
 .mvn/wrapper/maven-wrapper.jar
 !**/src/main/**/target/

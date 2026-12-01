@@ -14,8 +14,8 @@ import org.springframework.kafka.config.TopicBuilder;
 @EnableKafkaRetryTopic
 @ConditionalOnProperty(name = "scheduler.kafka.enabled", havingValue = "true", matchIfMissing = true)
 public class KafkaTopicConfiguration {
-	@Bean
-	NewTopic jobDueTopic(@Value("${scheduler.kafka.topic:job.due}") String topic) {
-		return TopicBuilder.name(topic).partitions(3).replicas(1).build();
-	}
+    @Bean
+    NewTopic jobDueTopic(@Value("${scheduler.kafka.topic:job.due}") String topic) {
+        return TopicBuilder.name(topic).partitions(3).replicas(1).build();
+    }
 }

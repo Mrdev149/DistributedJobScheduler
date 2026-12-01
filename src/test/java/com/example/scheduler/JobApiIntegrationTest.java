@@ -1,12 +1,13 @@
 package com.example.scheduler;
 
 import com.example.scheduler.domain.Job;
-import com.example.scheduler.domain.JobDueMessage;
 import com.example.scheduler.domain.JobRun;
+import com.example.scheduler.domain.OutboxEvent;
 import com.example.scheduler.domain.ScheduleType;
 import com.example.scheduler.dto.CreateJobRequest;
 import com.example.scheduler.repository.JobRepository;
 import com.example.scheduler.repository.JobRunRepository;
+import com.example.scheduler.repository.OutboxEventRepository;
 import com.example.scheduler.service.ClaimService;
 import com.example.scheduler.service.RunStateService;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -65,6 +66,9 @@ class JobApiIntegrationTest {
 	private JobRunRepository jobRunRepository;
 
 	@Autowired
+	private OutboxEventRepository outboxEventRepository;
+
+	@Autowired
 	private ClaimService claimService;
 
 	@Autowired
@@ -72,6 +76,7 @@ class JobApiIntegrationTest {
 
 	@BeforeEach
 	void clearDatabase() {
+		outboxEventRepository.deleteAll();
 		jobRunRepository.deleteAll();
 		jobRepository.deleteAll();
 	}
@@ -93,14 +98,14 @@ class JobApiIntegrationTest {
 		Job job = jobRepository.findById(jobId).orElseThrow();
 		job.setNextRunAt(Instant.now().minusSeconds(1));
 		jobRepository.save(job);
-		List<JobDueMessage> messages = claimService.claimDueJobs();
-
-		assertEquals(1, messages.size());
-		assertEquals(jobId, messages.getFirst().jobId());
-		assertEquals(3, messages.getFirst().maxRetries());
+		assertEquals(1, claimService.claimDueJobs());
 		List<JobRun> runs = jobRunRepository.findAllForJob(jobId);
 		assertEquals(1, runs.size());
 		assertEquals("PENDING", runs.getFirst().getStatus().name());
+		OutboxEvent event = outboxEventRepository.findAll().getFirst();
+		assertEquals(jobId, event.getAggregateId());
+		assertEquals("job.due", event.getTopic());
+		assertEquals(3, event.getPayload().get("maxRetries").asInt());
 		long runId = runs.getFirst().getId();
 		assertEquals(1, runStateService.markRunning(runId).orElseThrow());
 		assertTrue(runStateService.markFailed(runId, "retryable failure"));
