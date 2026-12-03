@@ -14,5 +14,6 @@ class MockWebhookControllerTest {
 				mockWebhookController.invoke(100).getStatusCode());
 		assertEquals(HttpStatus.OK, mockWebhookController.invoke(0).getStatusCode());
 		assertEquals(HttpStatus.BAD_REQUEST, mockWebhookController.invoke(101).getStatusCode());
+		assertEquals(HttpStatus.BAD_REQUEST, mockWebhookController.invoke(0, -1).getStatusCode());
 	}
 }

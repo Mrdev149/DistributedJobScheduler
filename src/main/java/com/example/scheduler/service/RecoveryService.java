@@ -9,33 +9,64 @@ import com.example.scheduler.domain.OutboxEventStatus;
 import com.example.scheduler.repository.JobRunRepository;
 import com.example.scheduler.repository.OutboxEventRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 @Service
 public class RecoveryService {
+	private static final Logger log = LoggerFactory.getLogger(RecoveryService.class);
 	private static final int RECOVERY_BATCH_SIZE = 100;
 
 	private final JobRunRepository jobRunRepository;
 	private final OutboxEventRepository outboxEventRepository;
 	private final ObjectMapper objectMapper;
+	private final WorkerHeartbeat workerHeartbeat;
 	private final String topic;
 
 	public RecoveryService(JobRunRepository jobRunRepository, OutboxEventRepository outboxEventRepository,
-			ObjectMapper objectMapper, @Value("${scheduler.kafka.topic:job.due}") String topic) {
+			ObjectMapper objectMapper, WorkerHeartbeat workerHeartbeat,
+			@Value("${scheduler.kafka.topic:job.due}") String topic) {
 		this.jobRunRepository = jobRunRepository;
 		this.outboxEventRepository = outboxEventRepository;
 		this.objectMapper = objectMapper;
+		this.workerHeartbeat = workerHeartbeat;
 		this.topic = topic;
 	}
 
 	@Transactional
 	public int recoverExpiredRuns() {
-		List<JobRun> expiredRuns = jobRunRepository.findExpiredRunsForRecovery(RECOVERY_BATCH_SIZE);
-		for (JobRun run : expiredRuns) {
+		Map<Long, JobRun> runsToRecover = new LinkedHashMap<>();
+		jobRunRepository.findExpiredRunsForRecovery(RECOVERY_BATCH_SIZE)
+				.forEach(run -> runsToRecover.put(run.getId(), run));
+		int remainingBatchSize = RECOVERY_BATCH_SIZE - runsToRecover.size();
+		if (remainingBatchSize > 0) {
+			Set<String> deadWorkerIds = new LinkedHashSet<>();
+			List<String> workerIds = jobRunRepository.findRunningWorkerIdsWithValidLease();
+			try {
+				workerIds.stream()
+						.filter(workerId -> !workerHeartbeat.isAlive(workerId))
+						.forEach(deadWorkerIds::add);
+			} catch (RuntimeException exception) {
+				deadWorkerIds.clear();
+				log.warn("Worker heartbeat status is unavailable; recovering only lease-expired runs");
+			}
+			if (!deadWorkerIds.isEmpty()) {
+				List<JobRun> deadWorkerRuns = jobRunRepository.findRunsFromWorkersForRecovery(
+						new ArrayList<>(deadWorkerIds), remainingBatchSize);
+				deadWorkerRuns.forEach(run -> runsToRecover.put(run.getId(), run));
+			}
+		}
+		for (JobRun run : runsToRecover.values()) {
 			Job job = run.getJob();
 			run.setStatus(JobRunStatus.PENDING);
 			run.setStartedAt(null);
@@ -52,6 +83,6 @@ public class RecoveryService {
 			event.setStatus(OutboxEventStatus.NEW);
 			outboxEventRepository.save(event);
 		}
-		return expiredRuns.size();
+		return runsToRecover.size();
 	}
 }

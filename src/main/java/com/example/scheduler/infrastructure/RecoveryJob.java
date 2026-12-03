@@ -14,7 +14,7 @@ public class RecoveryJob {
 		this.recoveryService = recoveryService;
 	}
 
-	@Scheduled(fixedDelay = 30000)
+	@Scheduled(fixedDelayString = "${scheduler.recovery.fixed-delay-ms:30000}")
 	public void recoverExpiredRuns() {
 		recoveryService.recoverExpiredRuns();
 	}

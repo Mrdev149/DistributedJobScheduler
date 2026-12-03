@@ -6,7 +6,8 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 @Component
-@ConditionalOnProperty(name = "scheduler.kafka.enabled", havingValue = "true", matchIfMissing = true)
+@ConditionalOnProperty(name = {"scheduler.kafka.enabled", "scheduler.outbox.relay.enabled"},
+		havingValue = "true", matchIfMissing = true)
 public class OutboxRelay {
 	private final OutboxRelayService outboxRelayService;
 

@@ -5,6 +5,12 @@ spring:
     url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/scheduler}
     username: ${SPRING_DATASOURCE_USERNAME:scheduler}
     password: ${SPRING_DATASOURCE_PASSWORD:scheduler}
+  data:
+    redis:
+      host: ${SPRING_DATA_REDIS_HOST:localhost}
+      port: ${SPRING_DATA_REDIS_PORT:6379}
+      timeout: 500ms
+      connect-timeout: 500ms
   flyway:
     enabled: true
   jpa:
@@ -38,6 +44,18 @@ scheduler:
     enabled: ${SCHEDULER_KAFKA_ENABLED:true}
     topic: job.due
     retry-attempts: 4
+  loop:
+    enabled: ${SCHEDULER_LOOP_ENABLED:true}
+  outbox:
+    relay:
+      enabled: ${SCHEDULER_OUTBOX_RELAY_ENABLED:true}
+  recovery:
+    fixed-delay-ms: ${SCHEDULER_RECOVERY_FIXED_DELAY_MS:30000}
+  rate-limit:
+    creations: ${SCHEDULER_RATE_LIMIT_CREATIONS:100}
+    window-seconds: ${SCHEDULER_RATE_LIMIT_WINDOW_SECONDS:60}
   worker:
     id: ${SCHEDULER_WORKER_ID:}
-    lease-seconds: 300
+    lease-seconds: ${SCHEDULER_WORKER_LEASE_SECONDS:300}
+    heartbeat-interval-ms: ${SCHEDULER_WORKER_HEARTBEAT_INTERVAL_MS:5000}
+    heartbeat-ttl-seconds: ${SCHEDULER_WORKER_HEARTBEAT_TTL_SECONDS:15}

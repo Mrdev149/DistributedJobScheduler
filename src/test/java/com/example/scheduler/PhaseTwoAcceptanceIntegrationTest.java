@@ -18,6 +18,7 @@ import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.kafka.KafkaContainer;
 import org.testcontainers.junit.jupiter.Container;
@@ -33,7 +34,7 @@ import java.util.function.BooleanSupplier;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-@Testcontainers(disabledWithoutDocker = true)
+@Testcontainers
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
 		properties = "scheduler.worker.id=acceptance-worker-one")
 @ActiveProfiles("test")
@@ -48,6 +49,10 @@ class PhaseTwoAcceptanceIntegrationTest {
 	@Container
 	static final KafkaContainer KAFKA = new KafkaContainer(DockerImageName.parse("apache/kafka:3.8.0"));
 
+	@Container
+	static final GenericContainer<?> REDIS = new GenericContainer<>(DockerImageName.parse("redis:7.4-alpine"))
+			.withExposedPorts(6379);
+
 	@DynamicPropertySource
 	static void configureContainers(DynamicPropertyRegistry registry) {
 		registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
@@ -55,6 +60,8 @@ class PhaseTwoAcceptanceIntegrationTest {
 		registry.add("spring.datasource.password", POSTGRES::getPassword);
 		registry.add("spring.kafka.bootstrap-servers", KAFKA::getBootstrapServers);
 		registry.add("spring.kafka.consumer.group-id", () -> "phase-two-acceptance-workers");
+		registry.add("spring.data.redis.host", REDIS::getHost);
+		registry.add("spring.data.redis.port", REDIS::getFirstMappedPort);
 	}
 
 	@LocalServerPort
@@ -127,6 +134,8 @@ class PhaseTwoAcceptanceIntegrationTest {
 						"--spring.datasource.username=" + POSTGRES.getUsername(),
 						"--spring.datasource.password=" + POSTGRES.getPassword(),
 						"--spring.kafka.bootstrap-servers=" + KAFKA.getBootstrapServers(),
+						"--spring.data.redis.host=" + REDIS.getHost(),
+						"--spring.data.redis.port=" + REDIS.getFirstMappedPort(),
 						"--spring.kafka.consumer.group-id=phase-two-acceptance-workers",
 						"--scheduler.worker.id=acceptance-worker-two");
 	}

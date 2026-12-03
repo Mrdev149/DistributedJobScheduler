@@ -1,0 +1,3 @@
+scheduler:
+  worker:
+    lease-seconds: 30

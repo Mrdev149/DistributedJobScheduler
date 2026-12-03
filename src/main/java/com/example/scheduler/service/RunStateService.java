@@ -36,6 +36,10 @@ public class RunStateService {
 		return Optional.ofNullable(jobRunRepository.findAttempt(runId));
 	}
 
+	public String workerId() {
+		return workerId;
+	}
+
 	@Transactional
 	public boolean markSuccess(long runId) {
 		return jobRunRepository.markSuccess(runId) == 1;

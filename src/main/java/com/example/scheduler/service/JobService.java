@@ -9,6 +9,7 @@ import com.example.scheduler.dto.JobResponse;
 import com.example.scheduler.dto.JobRunResponse;
 import com.example.scheduler.exception.ConflictException;
 import com.example.scheduler.exception.InvalidJobRequestException;
+import com.example.scheduler.exception.RateLimitExceededException;
 import com.example.scheduler.exception.ResourceNotFoundException;
 import com.example.scheduler.repository.JobRepository;
 import com.example.scheduler.repository.JobRunRepository;
@@ -22,10 +23,12 @@ import java.util.List;
 public class JobService {
 	private final JobRepository jobRepository;
 	private final JobRunRepository jobRunRepository;
+	private final RateLimiter rateLimiter;
 
-	public JobService(JobRepository jobRepository, JobRunRepository jobRunRepository) {
+	public JobService(JobRepository jobRepository, JobRunRepository jobRunRepository, RateLimiter rateLimiter) {
 		this.jobRepository = jobRepository;
 		this.jobRunRepository = jobRunRepository;
+		this.rateLimiter = rateLimiter;
 	}
 
 	@Transactional
@@ -41,6 +44,10 @@ public class JobService {
 			}
 		} else {
 			throw new InvalidJobRequestException("CRON schedules are not supported in Phase 1");
+		}
+		RateLimitDecision rateLimitDecision = rateLimiter.acquire(request.tenantId().trim());
+		if (!rateLimitDecision.allowed()) {
+			throw new RateLimitExceededException(rateLimitDecision.retryAfterSeconds());
 		}
 
 		Job job = new Job();

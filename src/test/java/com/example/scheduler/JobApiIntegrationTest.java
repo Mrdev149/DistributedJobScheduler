@@ -22,9 +22,11 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
+import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.utility.DockerImageName;
 
 import java.time.Instant;
 import java.util.List;
@@ -38,7 +40,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@Testcontainers(disabledWithoutDocker = true)
+@Testcontainers
 @SpringBootTest(properties = "scheduler.kafka.enabled=false")
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
@@ -46,11 +48,17 @@ class JobApiIntegrationTest {
 	@Container
 	static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
 
+	@Container
+	static final GenericContainer<?> REDIS = new GenericContainer<>(DockerImageName.parse("redis:7.4-alpine"))
+			.withExposedPorts(6379);
+
 	@DynamicPropertySource
 	static void configureDatabase(DynamicPropertyRegistry registry) {
 		registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
 		registry.add("spring.datasource.username", POSTGRES::getUsername);
 		registry.add("spring.datasource.password", POSTGRES::getPassword);
+		registry.add("spring.data.redis.host", REDIS::getHost);
+		registry.add("spring.data.redis.port", REDIS::getFirstMappedPort);
 	}
 
 	@Autowired
@@ -121,9 +129,12 @@ class JobApiIntegrationTest {
 	@Test
 	void testWebhookEndpointSupportsAConfigurableFailureRate() throws Exception {
 		for (String body : new String[] {"{}", "{\"n\":1}", null}) {
-			assertWebhookResponse(0, body, 200);
-			assertWebhookResponse(100, body, 500);
+			assertWebhookResponse(0, body, 200, 0);
+			assertWebhookResponse(100, body, 500, 0);
 		}
+		assertWebhookResponse(0, "{}", 200, 1);
+		mockMvc.perform(post("/test/mock-webhook").param("delaySeconds", "-1"))
+				.andExpect(status().isBadRequest());
 	}
 
 	@Test
@@ -180,8 +191,11 @@ class JobApiIntegrationTest {
 		assertTrue(jobRunRepository.findAllForJob(jobId).isEmpty());
 	}
 
-	private void assertWebhookResponse(int failureRate, String body, int expectedStatus) throws Exception {
-		var request = post("/test/mock-webhook").param("failureRate", Integer.toString(failureRate));
+	private void assertWebhookResponse(int failureRate, String body, int expectedStatus, int delaySeconds)
+			throws Exception {
+		var request = post("/test/mock-webhook")
+				.param("failureRate", Integer.toString(failureRate))
+				.param("delaySeconds", Integer.toString(delaySeconds));
 		if (body != null) {
 			request.contentType(MediaType.APPLICATION_JSON).content(body);
 		}

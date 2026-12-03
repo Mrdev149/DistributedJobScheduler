@@ -13,9 +13,16 @@ import java.util.concurrent.ThreadLocalRandom;
 @Profile("test")
 public class TestProfileMockWebhookController {
 	@PostMapping("/test/mock-webhook")
-	public ResponseEntity<Void> invoke(@RequestParam(defaultValue = "0") int failureRate) {
-		if (failureRate < 0 || failureRate > 100) {
+	public ResponseEntity<Void> invoke(@RequestParam(defaultValue = "0") int failureRate,
+			@RequestParam(defaultValue = "0") int delaySeconds) {
+		if (failureRate < 0 || failureRate > 100 || delaySeconds < 0) {
 			return ResponseEntity.badRequest().build();
+		}
+		try {
+			Thread.sleep(delaySeconds * 1000L);
+		} catch (InterruptedException exception) {
+			Thread.currentThread().interrupt();
+			return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).build();
 		}
 		if (ThreadLocalRandom.current().nextInt(100) < failureRate) {
 			return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).build();
