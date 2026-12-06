@@ -58,8 +58,7 @@ Configure at least one API-key-to-tenant mapping in the environment. The variabl
 ```powershell
 $env:SCHEDULER_SECURITY_API_KEYS_ACME = 'replace-with-a-long-random-secret'
 ```
-
-Never commit or log real API keys. The default profile contains no usable API keys and fails closed for protected endpoints. The keys in `src/main/resources/application-test.yaml` (`integration-test-api-key`, `another-test-api-key`, and `phase3-manual-api-key`) are fake local test keys only; they must never be used outside the `test` profile.
+The default profile contains no usable API keys and fails closed for__ protected endpoints. The keys in `src/main/resources/application-test.yaml` (`integration-test-api-key`, `another-test-api-key`, and `phase3-manual-api-key`) are fake local test keys only; they must never be used outside the `test` profile.
 
 Start the application in another terminal:
 
@@ -77,18 +76,44 @@ Invoke-RestMethod -Uri 'http://localhost:8080/actuator/health'
 
 Create a one-time job by sending `POST /jobs` with the API key. `runAt` must be a future timestamp in ISO-8601 format; the tenant is inferred from the key, so do not include `tenantId` in the request body.
 
+#### Using Postman
+
+1. Set the method to `POST` and the URL to `http://localhost:8080/jobs`.
+2. Under **Headers**, add `X-API-Key` with the API key configured above.
+3. Under **Body**, select **raw** and **JSON**, then enter this request. Replace `runAt` with a future ISO-8601 timestamp in UTC:
+
+```json
+{
+  "name": "example-job",
+  "scheduleType": "ONCE",
+  "runAt": "2030-01-01T12:00:00Z",
+  "targetUrl": "https://example.test/webhook",
+  "payload": "{\"event\":\"example\"}"
+}
+```
+
+4. Select **Send**. The response includes the created job's `id`.
+
+#### Using PowerShell
+
+Run this in the same PowerShell session where you set the API key. The command schedules the job for one minute from now:
+
 ```powershell
 $runAt = (Get-Date).ToUniversalTime().AddMinutes(1).ToString('o')
-$body = @{
+$job = @{
     name = 'example-job'
     scheduleType = 'ONCE'
     runAt = $runAt
     targetUrl = 'https://example.test/webhook'
     payload = '{"event":"example"}'
-} | ConvertTo-Json
-Invoke-RestMethod -Method Post -Uri 'http://localhost:8080/jobs' `
+}
+$json = $job | ConvertTo-Json
+
+Invoke-RestMethod -Method Post `
+    -Uri 'http://localhost:8080/jobs' `
     -Headers @{ 'X-API-Key' = $env:SCHEDULER_SECURITY_API_KEYS_ACME } `
-    -ContentType 'application/json' -Body $body
+    -ContentType 'application/json' `
+    -Body $json
 ```
 
 The other currently supported schedule is `FIXED_RATE`. Set `intervalSeconds` to an integer of at least 5; for example, a recurring request uses `scheduleType = 'FIXED_RATE'` and `intervalSeconds = 60` instead of `runAt`. Although `CRON` is present in the schedule enum, cron scheduling is not currently supported and requests using it are rejected. Optional `maxRetries` and `timeoutSeconds` configure webhook execution; defaults are 3 retries and a 30-second timeout.
