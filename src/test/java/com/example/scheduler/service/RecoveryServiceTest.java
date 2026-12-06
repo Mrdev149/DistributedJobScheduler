@@ -33,6 +33,9 @@ class RecoveryServiceTest {
 	@Mock
 	private WorkerHeartbeat workerHeartbeat;
 
+	@Mock
+	private SchedulerMetrics schedulerMetrics;
+
 	@Test
 	void heartbeatLookupFailureFallsBackToLeaseExpiryOnly() {
 		JobRun expiredRun = expiredRun();
@@ -41,7 +44,7 @@ class RecoveryServiceTest {
 		when(workerHeartbeat.isAlive("valid-lease-worker"))
 				.thenThrow(new QueryTimeoutException("Redis unavailable"));
 		RecoveryService recoveryService = new RecoveryService(jobRunRepository, outboxEventRepository,
-				new ObjectMapper(), workerHeartbeat, "job.due");
+				new ObjectMapper(), workerHeartbeat, schedulerMetrics, "job.due");
 
 		assertEquals(1, recoveryService.recoverExpiredRuns());
 

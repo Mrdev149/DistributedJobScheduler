@@ -49,6 +49,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 class PhaseFourAcceptanceIntegrationTest {
+	private static final String API_KEY = "integration-test-api-key";
+	private static final String OTHER_TENANT_API_KEY = "another-test-api-key";
+	private static final String TENANT_ID = "integration-test";
 	@Container
 	static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
 
@@ -91,6 +94,8 @@ class PhaseFourAcceptanceIntegrationTest {
 
 	@BeforeEach
 	void clearDatabase() {
+		redisTemplate.delete("rate:{" + TENANT_ID + "}");
+		redisTemplate.delete("rate:{another-test-tenant}");
 		jdbcTemplate.update("DELETE FROM outbox_event");
 		jobRunRepository.deleteAll();
 		jobRepository.deleteAll();
@@ -98,12 +103,12 @@ class PhaseFourAcceptanceIntegrationTest {
 
 	@Test
 	void rejectsTheOneHundredAndFirstJobCreationForATenantWithRetryAfter() throws Exception {
-		String tenantId = "phase-four-rate-limit-" + UUID.randomUUID();
 		Instant runAt = Instant.now().plusSeconds(3600);
 		for (int index = 1; index <= 101; index++) {
-			CreateJobRequest request = new CreateJobRequest(tenantId, "rate-limit-" + index, ScheduleType.ONCE,
+			CreateJobRequest request = new CreateJobRequest("rate-limit-" + index, ScheduleType.ONCE,
 					runAt, null, null, "https://example.test/hook", "{}", null, null);
 			var response = mockMvc.perform(post("/jobs")
+					.header("X-API-Key", API_KEY)
 					.contentType(MediaType.APPLICATION_JSON)
 					.content(objectMapper.writeValueAsString(request)));
 			if (index <= 100) {
@@ -114,7 +119,17 @@ class PhaseFourAcceptanceIntegrationTest {
 			}
 		}
 		assertEquals(100L, jdbcTemplate.queryForObject(
-				"SELECT count(*) FROM job WHERE tenant_id = ?", Long.class, tenantId));
+				"SELECT count(*) FROM job WHERE tenant_id = ?", Long.class, TENANT_ID));
+
+		CreateJobRequest otherTenantRequest = new CreateJobRequest("other-tenant-rate-limit", ScheduleType.ONCE,
+				runAt, null, null, "https://example.test/hook", "{}", null, null);
+		mockMvc.perform(post("/jobs")
+				.header("X-API-Key", OTHER_TENANT_API_KEY)
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(objectMapper.writeValueAsString(otherTenantRequest)))
+				.andExpect(status().isCreated());
+		assertEquals(1L, jdbcTemplate.queryForObject(
+				"SELECT count(*) FROM job WHERE tenant_id = ?", Long.class, "another-test-tenant"));
 	}
 
 	@Test

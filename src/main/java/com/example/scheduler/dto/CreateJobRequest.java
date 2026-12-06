@@ -9,7 +9,6 @@ import jakarta.validation.constraints.Size;
 import java.time.Instant;
 
 public record CreateJobRequest(
-		@NotBlank @Size(max = 64) String tenantId,
 		@NotBlank @Size(max = 200) String name,
 		@NotNull ScheduleType scheduleType,
 		Instant runAt,

@@ -32,7 +32,7 @@ public class JobService {
 	}
 
 	@Transactional
-	public JobResponse createJob(CreateJobRequest request) {
+	public JobResponse createJob(CreateJobRequest request, String tenantId) {
 		Instant databaseNow = jobRepository.databaseNow();
 		if (request.scheduleType() == ScheduleType.ONCE) {
 			if (request.runAt() == null || !request.runAt().isAfter(databaseNow)) {
@@ -45,13 +45,14 @@ public class JobService {
 		} else {
 			throw new InvalidJobRequestException("CRON schedules are not supported in Phase 1");
 		}
-		RateLimitDecision rateLimitDecision = rateLimiter.acquire(request.tenantId().trim());
+		String authenticatedTenantId = tenantId.trim();
+		RateLimitDecision rateLimitDecision = rateLimiter.acquire(authenticatedTenantId);
 		if (!rateLimitDecision.allowed()) {
 			throw new RateLimitExceededException(rateLimitDecision.retryAfterSeconds());
 		}
 
 		Job job = new Job();
-		job.setTenantId(request.tenantId().trim());
+		job.setTenantId(authenticatedTenantId);
 		job.setName(request.name().trim());
 		job.setScheduleType(request.scheduleType());
 		job.setRunAt(request.runAt());
@@ -68,8 +69,8 @@ public class JobService {
 	}
 
 	@Transactional(readOnly = true)
-	public JobResponse getJob(long id) {
-		return toJobResponse(findJob(id));
+	public JobResponse getJob(long id, String tenantId) {
+		return toJobResponse(findJob(id, tenantId));
 	}
 
 	@Transactional(readOnly = true)
@@ -81,8 +82,8 @@ public class JobService {
 	}
 
 	@Transactional
-	public JobResponse pauseJob(long id) {
-		Job job = findJob(id);
+	public JobResponse pauseJob(long id, String tenantId) {
+		Job job = findJob(id, tenantId);
 		if (job.getStatus() != JobStatus.ACTIVE) {
 			throw new ConflictException("Only ACTIVE jobs can be paused");
 		}
@@ -91,8 +92,8 @@ public class JobService {
 	}
 
 	@Transactional
-	public JobResponse resumeJob(long id) {
-		Job job = findJob(id);
+	public JobResponse resumeJob(long id, String tenantId) {
+		Job job = findJob(id, tenantId);
 		if (job.getStatus() != JobStatus.PAUSED) {
 			throw new ConflictException("Only PAUSED jobs can be resumed");
 		}
@@ -101,8 +102,8 @@ public class JobService {
 	}
 
 	@Transactional
-	public void cancelJob(long id) {
-		Job job = findJob(id);
+	public void cancelJob(long id, String tenantId) {
+		Job job = findJob(id, tenantId);
 		if (job.getStatus() != JobStatus.ACTIVE && job.getStatus() != JobStatus.PAUSED) {
 			throw new ConflictException("Only ACTIVE or PAUSED jobs can be cancelled");
 		}
@@ -110,17 +111,15 @@ public class JobService {
 	}
 
 	@Transactional(readOnly = true)
-	public List<JobRunResponse> getJobRuns(long jobId) {
-		if (!jobRepository.existsById(jobId)) {
-			throw new ResourceNotFoundException("Job " + jobId + " was not found");
-		}
+	public List<JobRunResponse> getJobRuns(long jobId, String tenantId) {
+		findJob(jobId, tenantId);
 		return jobRunRepository.findAllForJob(jobId).stream()
 				.map(JobService::toJobRunResponse)
 				.toList();
 	}
 
-	private Job findJob(long id) {
-		return jobRepository.findById(id)
+	private Job findJob(long id, String tenantId) {
+		return jobRepository.findByIdAndTenantId(id, tenantId)
 				.orElseThrow(() -> new ResourceNotFoundException("Job " + id + " was not found"));
 	}
 

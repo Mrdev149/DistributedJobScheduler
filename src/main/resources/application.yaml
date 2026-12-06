@@ -1,4 +1,7 @@
 spring:
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.autoconfigure.security.servlet.UserDetailsServiceAutoConfiguration
   application:
     name: scheduler
   datasource:
@@ -40,6 +43,8 @@ spring:
         "spring.json.value.default.type": com.example.scheduler.domain.JobDueMessage
 
 scheduler:
+  security:
+    api-keys: {}
   kafka:
     enabled: ${SCHEDULER_KAFKA_ENABLED:true}
     topic: job.due
@@ -59,3 +64,9 @@ scheduler:
     lease-seconds: ${SCHEDULER_WORKER_LEASE_SECONDS:300}
     heartbeat-interval-ms: ${SCHEDULER_WORKER_HEARTBEAT_INTERVAL_MS:5000}
     heartbeat-ttl-seconds: ${SCHEDULER_WORKER_HEARTBEAT_TTL_SECONDS:15}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,metrics

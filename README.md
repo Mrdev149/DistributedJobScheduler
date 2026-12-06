@@ -1,0 +1,143 @@
+# Distributed Job Scheduler
+
+A multi-tenant job scheduler that delivers HTTP webhooks at a requested time or on a recurring fixed interval. It provides a REST API for managing jobs and tracking their runs, then dispatches due work asynchronously through Kafka. Tenant data is isolated using API keys, and PostgreSQL-backed claims and an outbox help ensure that work is not lost between scheduling and message publication.
+
+## Tech stack
+
+- **Java 21** and **Spring Boot 3.5** for the application and REST API.
+- **Spring Web, Validation, and Security** for HTTP endpoints, request validation, and API-key authentication.
+- **PostgreSQL 16** for jobs, run history, and the transactional outbox; **Spring Data JPA** and **Flyway** provide persistence and schema migrations.
+- **Apache Kafka 3.8** for asynchronous job delivery, worker retries, and dead-letter handling.
+- **Redis 7.4** for tenant rate limiting and worker heartbeats.
+- **Spring Boot Actuator and Micrometer** for health checks and scheduler metrics.
+- **Maven** for builds; **Testcontainers** for integration tests against PostgreSQL, Kafka, and Redis.
+- **Docker Compose** for the local PostgreSQL, Kafka, and Redis services.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    Client[API client] -->|X-API-Key| Auth[API-key authentication and tenant resolution]
+    Auth --> API[Job REST API]
+    API --> Service[Job services]
+    Service --> DB[(PostgreSQL: jobs, runs, outbox)]
+    Loop[Scheduler loop] -->|claim due jobs| DB
+    DB -->|transactional event| Outbox[Outbox relay]
+    Outbox --> Kafka[(Kafka)]
+    Kafka --> Worker[Job worker]
+    Worker -->|HTTP request| Webhook[Customer webhook]
+    Service --> Redis[(Redis: rate limits)]
+    Worker --> Redis
+    Recovery[Lease-based recovery] --> DB
+    API --> Metrics[Actuator and Micrometer]
+```
+
+The API resolves tenant identity from the API key on the server. Job lookups and state changes are scoped by both job ID and authenticated tenant ID, so a client cannot select another tenant through a request parameter or body field. The scheduler claims due jobs in PostgreSQL and records each run and its outbox event in the same transaction. The outbox relay publishes events to Kafka; workers make the webhook request and record the run result. Recovery handles work left behind by interrupted workers. Metrics include run-state counters, claim-latency timers, and the current unpublished outbox backlog.
+
+## How to use the application
+
+### Requirements
+
+- Java 21
+- Docker Desktop (or another Docker Compose-compatible runtime)
+
+### Start the local dependencies
+
+From the project root, start PostgreSQL, Kafka, and Redis:
+
+```powershell
+docker compose up -d postgres kafka redis
+```
+
+The application connects to these services on `localhost` by default. The Compose file uses local development credentials for PostgreSQL (`scheduler` / `scheduler`); do not use these credentials for a production deployment.
+
+### Configure an API key and run the application
+
+Configure at least one API-key-to-tenant mapping in the environment. The variable suffix is the tenant ID, and the value is its secret API key:
+
+```powershell
+$env:SCHEDULER_SECURITY_API_KEYS_ACME = 'replace-with-a-long-random-secret'
+```
+
+Never commit or log real API keys. The default profile contains no usable API keys and fails closed for protected endpoints. The keys in `src/main/resources/application-test.yaml` (`integration-test-api-key`, `another-test-api-key`, and `phase3-manual-api-key`) are fake local test keys only; they must never be used outside the `test` profile.
+
+Start the application in another terminal:
+
+```powershell
+.\mvnw.cmd spring-boot:run
+```
+
+Check that it is available:
+
+```powershell
+Invoke-RestMethod -Uri 'http://localhost:8080/actuator/health'
+```
+
+### Create a job
+
+Create a one-time job by sending `POST /jobs` with the API key. `runAt` must be a future timestamp in ISO-8601 format; the tenant is inferred from the key, so do not include `tenantId` in the request body.
+
+```powershell
+$runAt = (Get-Date).ToUniversalTime().AddMinutes(1).ToString('o')
+$body = @{
+    name = 'example-job'
+    scheduleType = 'ONCE'
+    runAt = $runAt
+    targetUrl = 'https://example.test/webhook'
+    payload = '{"event":"example"}'
+} | ConvertTo-Json
+Invoke-RestMethod -Method Post -Uri 'http://localhost:8080/jobs' `
+    -Headers @{ 'X-API-Key' = $env:SCHEDULER_SECURITY_API_KEYS_ACME } `
+    -ContentType 'application/json' -Body $body
+```
+
+The other currently supported schedule is `FIXED_RATE`. Set `intervalSeconds` to an integer of at least 5; for example, a recurring request uses `scheduleType = 'FIXED_RATE'` and `intervalSeconds = 60` instead of `runAt`. Although `CRON` is present in the schedule enum, cron scheduling is not currently supported and requests using it are rejected. Optional `maxRetries` and `timeoutSeconds` configure webhook execution; defaults are 3 retries and a 30-second timeout.
+
+### Manage jobs
+
+All job endpoints require the `X-API-Key` header and operate only on jobs owned by the tenant identified by that key. Replace `<job-id>` below with the `id` returned when creating a job:
+
+| Request | Purpose |
+| --- | --- |
+| `GET /jobs` | List this tenant's jobs. |
+| `GET /jobs/<job-id>` | Get a job. |
+| `POST /jobs/<job-id>/pause` | Pause an active job. |
+| `POST /jobs/<job-id>/resume` | Resume a paused job. |
+| `DELETE /jobs/<job-id>` | Cancel an active or paused job. |
+| `GET /jobs/<job-id>/runs` | View the job's execution history. |
+
+For example, list the authenticated tenant's jobs:
+
+```powershell
+Invoke-RestMethod -Uri 'http://localhost:8080/jobs' `
+    -Headers @{ 'X-API-Key' = $env:SCHEDULER_SECURITY_API_KEYS_ACME }
+```
+
+The optional `tenantId` query parameter is not part of the API contract and cannot change the selected tenant. Missing or invalid keys return `401`.
+
+## Design decisions
+
+1. **PostgreSQL `SKIP LOCKED` instead of a Redis lock:** claiming and state changes happen in one database transaction, and database locks disappear if a node crashes.
+2. **Unique `(job_id, scheduled_for)` constraint:** PostgreSQL guarantees that each scheduled occurrence has at most one run.
+3. **Conditional worker updates:** a worker can start only an eligible run, making at-least-once Kafka delivery idempotent.
+4. **Transactional outbox:** the job claim and event are committed together, avoiding a gap between database changes and Kafka publication.
+5. **Database time:** due-job decisions use PostgreSQL time so nodes with different local clocks agree.
+6. **Interfaces for external systems:** Kafka, HTTP, and Redis integrations can be replaced or faked without changing business logic.
+
+## Metrics
+
+The following meters are available from the authenticated Actuator metrics endpoint (`GET /actuator/metrics/{name}`):
+
+- `scheduler.runs`, tagged with the run `status`.
+- `scheduler.claim.latency`, a timer around scheduler claim batches.
+- `scheduler.outbox.backlog`, the current number of `NEW` outbox events.
+
+Health and metrics are the only exposed Actuator endpoints. Metrics access requires a configured API key.
+
+## Verify
+
+Run the complete verification suite (integration tests use Testcontainers for PostgreSQL, Kafka, and Redis):
+
+```powershell
+.\mvnw.cmd verify
+```

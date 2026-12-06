@@ -7,9 +7,11 @@ import org.springframework.data.repository.query.Param;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 
 public interface JobRepository extends JpaRepository<Job, Long> {
 	List<Job> findAllByTenantIdOrderByCreatedAtDesc(String tenantId);
+	Optional<Job> findByIdAndTenantId(long id, String tenantId);
 
 	@Query(value = "SELECT now()", nativeQuery = true)
 	Instant databaseNow();

@@ -8,6 +8,7 @@ import com.example.scheduler.domain.ScheduleType;
 import com.example.scheduler.repository.JobRepository;
 import com.example.scheduler.repository.JobRunRepository;
 import com.example.scheduler.service.ClaimService;
+import com.example.scheduler.service.JobService;
 import com.example.scheduler.service.OutboxRelayService;
 import com.example.scheduler.service.RecoveryService;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -17,6 +18,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -30,11 +32,13 @@ import org.testcontainers.utility.DockerImageName;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.function.BooleanSupplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @Testcontainers
@@ -74,6 +78,9 @@ class PhaseThreeAcceptanceIntegrationTest {
 
 	@Autowired
 	private RecoveryService recoveryService;
+
+	@Autowired
+	private JobService jobService;
 
 	@Autowired
 	private OutboxRelayService outboxRelayService;
@@ -199,6 +206,46 @@ class PhaseThreeAcceptanceIntegrationTest {
 		assertEquals(0, jdbcTemplate.queryForObject(
 				"SELECT count(*) FROM (SELECT job_id, scheduled_for FROM job_run " +
 						"GROUP BY job_id, scheduled_for HAVING count(*) > 1) duplicates", Integer.class));
+
+		JobRun duplicateRun = new JobRun();
+		duplicateRun.setJob(job);
+		duplicateRun.setScheduledFor(jobRunRepository.findAllForJob(job.getId()).getFirst().getScheduledFor());
+		duplicateRun.setStatus(JobRunStatus.PENDING);
+		duplicateRun.setAttempt(1);
+		assertThrows(DataIntegrityViolationException.class, () -> jobRunRepository.saveAndFlush(duplicateRun));
+		assertEquals(1, jobRunRepository.findAllForJob(job.getId()).size());
+	}
+
+	@Test
+	void fixedRateJobsAdvanceEveryTenSecondsAndPauseStopsFurtherRuns() {
+		Job job = jobRepository.save(fixedRateJob("fixed-rate-pause"));
+		Instant scheduledFor = jobRepository.findById(job.getId()).orElseThrow().getNextRunAt();
+
+		assertEquals(1, claimService.claimDueJobs());
+		assertEquals(1, claimService.claimDueJobs());
+		assertEquals(2, jobRunRepository.findAllForJob(job.getId()).size());
+		assertEquals(scheduledFor.plusSeconds(10), jobRunRepository.findAllForJob(job.getId()).getFirst().getScheduledFor());
+		assertEquals(scheduledFor.plusSeconds(20),
+				jobRepository.findById(job.getId()).orElseThrow().getNextRunAt());
+		assertEquals(JobStatus.ACTIVE, jobRepository.findById(job.getId()).orElseThrow().getStatus());
+
+		assertEquals(JobStatus.PAUSED, jobService.pauseJob(job.getId(), job.getTenantId()).status());
+		jdbcTemplate.update("UPDATE job SET next_run_at = now() - interval '1 second' WHERE id = ?", job.getId());
+		assertEquals(0, claimService.claimDueJobs());
+		assertEquals(2, jobRunRepository.findAllForJob(job.getId()).size());
+	}
+
+	@Test
+	void pausedAndCancelledJobsAreNeverClaimed() {
+		Job pausedJob = dueJob("already-paused");
+		pausedJob.setStatus(JobStatus.PAUSED);
+		Job cancelledJob = dueJob("already-cancelled");
+		cancelledJob.setStatus(JobStatus.CANCELLED);
+		jobRepository.saveAll(List.of(pausedJob, cancelledJob));
+
+		assertEquals(0, claimService.claimDueJobs());
+		assertTrue(jobRunRepository.findAllForJob(pausedJob.getId()).isEmpty());
+		assertTrue(jobRunRepository.findAllForJob(cancelledJob.getId()).isEmpty());
 	}
 
 	private String mockWebhookUrl(int failureRate, int delaySeconds) {
@@ -231,6 +278,14 @@ class PhaseThreeAcceptanceIntegrationTest {
 		job.setMaxRetries(3);
 		job.setTimeoutSeconds(30);
 		job.setCreatedAt(Instant.now());
+		return job;
+	}
+
+	private static Job fixedRateJob(String name) {
+		Job job = dueJob(name);
+		job.setScheduleType(ScheduleType.FIXED_RATE);
+		job.setRunAt(null);
+		job.setIntervalSeconds(10L);
 		return job;
 	}
 }

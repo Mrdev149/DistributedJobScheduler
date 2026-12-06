@@ -45,6 +45,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 class JobApiIntegrationTest {
+	private static final String API_KEY = "integration-test-api-key";
+	private static final String OTHER_TENANT_API_KEY = "another-test-api-key";
+	private static final String TENANT_ID = "integration-test";
 	@Container
 	static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
 
@@ -92,9 +95,10 @@ class JobApiIntegrationTest {
 	@Test
 	void claimingDueOnceJobCreatesPendingRunAndCompletesTheJob() throws Exception {
 		Instant runAt = Instant.now().plusSeconds(30);
-		CreateJobRequest request = new CreateJobRequest("tenant-a", "acceptance-job", ScheduleType.ONCE,
+		CreateJobRequest request = new CreateJobRequest("acceptance-job", ScheduleType.ONCE,
 				runAt, null, null, "https://example.test/hook", "{}", null, null);
 		String responseBody = mockMvc.perform(post("/jobs")
+					.header("X-API-Key", API_KEY)
 					.contentType(MediaType.APPLICATION_JSON)
 					.content(objectMapper.writeValueAsString(request)))
 				.andExpect(status().isCreated())
@@ -139,16 +143,17 @@ class JobApiIntegrationTest {
 
 	@Test
 	void unknownPathsReturnNotFound() throws Exception {
-		mockMvc.perform(get("/missing-path"))
+		mockMvc.perform(get("/missing-path").header("X-API-Key", API_KEY))
 				.andExpect(status().isNotFound())
 				.andExpect(jsonPath("$.status").value(404));
 	}
 
 	@Test
 	void validatesRequestsAndReturnsNotFoundErrors() throws Exception {
-		CreateJobRequest invalidRequest = new CreateJobRequest("", "", ScheduleType.ONCE,
+		CreateJobRequest invalidRequest = new CreateJobRequest("", ScheduleType.ONCE,
 				Instant.now().minusSeconds(1), null, null, "", null, null, null);
 		mockMvc.perform(post("/jobs")
+					.header("X-API-Key", API_KEY)
 					.contentType(MediaType.APPLICATION_JSON)
 					.content(objectMapper.writeValueAsString(invalidRequest)))
 				.andExpect(status().isBadRequest())
@@ -156,39 +161,81 @@ class JobApiIntegrationTest {
 				.andExpect(jsonPath("$.message").isNotEmpty())
 				.andExpect(jsonPath("$.timestamp").isNotEmpty());
 
-		mockMvc.perform(get("/jobs/999999"))
+		mockMvc.perform(get("/jobs/999999").header("X-API-Key", API_KEY))
 				.andExpect(status().isNotFound())
 				.andExpect(jsonPath("$.status").value(404));
 	}
 
 	@Test
 	void exposesTenantJobLifecycleAndRunHistoryEndpoints() throws Exception {
-		CreateJobRequest request = new CreateJobRequest("tenant-lifecycle", "lifecycle-job", ScheduleType.ONCE,
+		CreateJobRequest request = new CreateJobRequest("lifecycle-job", ScheduleType.ONCE,
 				Instant.now().plusSeconds(3600), null, null, "https://example.test/hook", "{}", null, null);
 		String responseBody = mockMvc.perform(post("/jobs")
+					.header("X-API-Key", API_KEY)
 					.contentType(MediaType.APPLICATION_JSON)
 					.content(objectMapper.writeValueAsString(request)))
 				.andExpect(status().isCreated())
 				.andReturn().getResponse().getContentAsString();
 		long jobId = objectMapper.readTree(responseBody).get("id").asLong();
 
-		mockMvc.perform(get("/jobs/{id}", jobId)).andExpect(status().isOk())
+		mockMvc.perform(get("/jobs/{id}", jobId).header("X-API-Key", API_KEY)).andExpect(status().isOk())
 				.andExpect(jsonPath("$.id").value(jobId));
-		mockMvc.perform(get("/jobs").param("tenantId", "tenant-lifecycle"))
+		mockMvc.perform(get("/jobs").header("X-API-Key", API_KEY))
 				.andExpect(status().isOk()).andExpect(jsonPath("$[0].id").value(jobId));
-		mockMvc.perform(post("/jobs/{id}/pause", jobId))
+		mockMvc.perform(post("/jobs/{id}/pause", jobId).header("X-API-Key", API_KEY))
 				.andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PAUSED"));
-		mockMvc.perform(post("/jobs/{id}/resume", jobId))
+		mockMvc.perform(post("/jobs/{id}/resume", jobId).header("X-API-Key", API_KEY))
 				.andExpect(status().isOk()).andExpect(jsonPath("$.status").value("ACTIVE"));
-		mockMvc.perform(get("/jobs/{id}/runs", jobId))
+		mockMvc.perform(get("/jobs/{id}/runs", jobId).header("X-API-Key", API_KEY))
 				.andExpect(status().isOk()).andExpect(jsonPath("$").isArray());
-		mockMvc.perform(delete("/jobs/{id}", jobId)).andExpect(status().isNoContent());
-		mockMvc.perform(post("/jobs/{id}/pause", jobId))
+		mockMvc.perform(delete("/jobs/{id}", jobId).header("X-API-Key", API_KEY)).andExpect(status().isNoContent());
+		mockMvc.perform(post("/jobs/{id}/pause", jobId).header("X-API-Key", API_KEY))
 				.andExpect(status().isConflict()).andExpect(jsonPath("$.status").value(409));
-		mockMvc.perform(get("/jobs/{id}", jobId))
+		mockMvc.perform(get("/jobs/{id}", jobId).header("X-API-Key", API_KEY))
 				.andExpect(status().isOk()).andExpect(jsonPath("$.status").value("CANCELLED"));
 		assertNotNull(jobRepository.findById(jobId).orElseThrow().getCreatedAt());
 		assertTrue(jobRunRepository.findAllForJob(jobId).isEmpty());
+	}
+
+	@Test
+	void rejectsMissingOrInvalidApiKeys() throws Exception {
+		mockMvc.perform(get("/jobs"))
+				.andExpect(status().isUnauthorized())
+				.andExpect(jsonPath("$.status").value(401));
+		mockMvc.perform(get("/jobs").header("X-API-Key", "invalid-key"))
+				.andExpect(status().isUnauthorized())
+				.andExpect(jsonPath("$.status").value(401));
+	}
+
+	@Test
+	void tenantCannotReadOrChangeAnotherTenantsJobs() throws Exception {
+		String requestBody = """
+				{"tenantId":"forged-tenant","name":"private-job","scheduleType":"ONCE",
+				"runAt":"%s","targetUrl":"https://example.test/hook","payload":"{}"}
+				""".formatted(Instant.now().plusSeconds(3600));
+		String responseBody = mockMvc.perform(post("/jobs")
+					.header("X-API-Key", API_KEY)
+					.contentType(MediaType.APPLICATION_JSON)
+					.content(requestBody))
+				.andExpect(status().isCreated())
+				.andExpect(jsonPath("$.tenantId").value(TENANT_ID))
+				.andReturn().getResponse().getContentAsString();
+		long jobId = objectMapper.readTree(responseBody).get("id").asLong();
+
+		mockMvc.perform(get("/jobs/{id}", jobId).header("X-API-Key", OTHER_TENANT_API_KEY))
+				.andExpect(status().isNotFound());
+		mockMvc.perform(post("/jobs/{id}/pause", jobId).header("X-API-Key", OTHER_TENANT_API_KEY))
+				.andExpect(status().isNotFound());
+		mockMvc.perform(post("/jobs/{id}/resume", jobId).header("X-API-Key", OTHER_TENANT_API_KEY))
+				.andExpect(status().isNotFound());
+		mockMvc.perform(delete("/jobs/{id}", jobId).header("X-API-Key", OTHER_TENANT_API_KEY))
+				.andExpect(status().isNotFound());
+		mockMvc.perform(get("/jobs/{id}/runs", jobId).header("X-API-Key", OTHER_TENANT_API_KEY))
+				.andExpect(status().isNotFound());
+		mockMvc.perform(get("/jobs").param("tenantId", TENANT_ID).header("X-API-Key", OTHER_TENANT_API_KEY))
+				.andExpect(status().isOk()).andExpect(jsonPath("$").isEmpty());
+		mockMvc.perform(get("/jobs").param("tenantId", "forged-tenant").header("X-API-Key", API_KEY))
+				.andExpect(status().isOk()).andExpect(jsonPath("$[0].tenantId").value(TENANT_ID));
 	}
 
 	private void assertWebhookResponse(int failureRate, String body, int expectedStatus, int delaySeconds)

@@ -5,8 +5,8 @@ import com.example.scheduler.dto.JobResponse;
 import com.example.scheduler.dto.JobRunResponse;
 import com.example.scheduler.service.JobService;
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.NotBlank;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -14,7 +14,6 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.net.URI;
@@ -31,39 +30,40 @@ public class JobController {
 	}
 
 	@PostMapping
-	public ResponseEntity<JobResponse> createJob(@Valid @RequestBody CreateJobRequest request) {
-		JobResponse response = jobService.createJob(request);
+	public ResponseEntity<JobResponse> createJob(@AuthenticationPrincipal String tenantId,
+			@Valid @RequestBody CreateJobRequest request) {
+		JobResponse response = jobService.createJob(request, tenantId);
 		return ResponseEntity.created(URI.create("/jobs/" + response.id())).body(response);
 	}
 
 	@GetMapping("/{id}")
-	public JobResponse getJob(@PathVariable long id) {
-		return jobService.getJob(id);
+	public JobResponse getJob(@AuthenticationPrincipal String tenantId, @PathVariable long id) {
+		return jobService.getJob(id, tenantId);
 	}
 
 	@GetMapping
-	public List<JobResponse> getJobs(@RequestParam @NotBlank String tenantId) {
+	public List<JobResponse> getJobs(@AuthenticationPrincipal String tenantId) {
 		return jobService.getJobsByTenant(tenantId);
 	}
 
 	@PostMapping("/{id}/pause")
-	public JobResponse pauseJob(@PathVariable long id) {
-		return jobService.pauseJob(id);
+	public JobResponse pauseJob(@AuthenticationPrincipal String tenantId, @PathVariable long id) {
+		return jobService.pauseJob(id, tenantId);
 	}
 
 	@PostMapping("/{id}/resume")
-	public JobResponse resumeJob(@PathVariable long id) {
-		return jobService.resumeJob(id);
+	public JobResponse resumeJob(@AuthenticationPrincipal String tenantId, @PathVariable long id) {
+		return jobService.resumeJob(id, tenantId);
 	}
 
 	@DeleteMapping("/{id}")
-	public ResponseEntity<Void> cancelJob(@PathVariable long id) {
-		jobService.cancelJob(id);
+	public ResponseEntity<Void> cancelJob(@AuthenticationPrincipal String tenantId, @PathVariable long id) {
+		jobService.cancelJob(id, tenantId);
 		return ResponseEntity.noContent().build();
 	}
 
 	@GetMapping("/{id}/runs")
-	public List<JobRunResponse> getJobRuns(@PathVariable long id) {
-		return jobService.getJobRuns(id);
+	public List<JobRunResponse> getJobRuns(@AuthenticationPrincipal String tenantId, @PathVariable long id) {
+		return jobService.getJobRuns(id, tenantId);
 	}
 }

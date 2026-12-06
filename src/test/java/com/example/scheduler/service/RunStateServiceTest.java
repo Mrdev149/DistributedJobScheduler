@@ -1,6 +1,7 @@
 package com.example.scheduler.service;
 
 import com.example.scheduler.repository.JobRunRepository;
+import com.example.scheduler.domain.JobRunStatus;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -24,10 +25,13 @@ class RunStateServiceTest {
 	@Mock
 	private JobRunRepository jobRunRepository;
 
+	@Mock
+	private SchedulerMetrics schedulerMetrics;
+
 	@Test
 	void generatedWorkerIdIsStablePerInstanceAndWrittenByConditionalUpdate() {
-		RunStateService firstInstance = new RunStateService(jobRunRepository, "", 300);
-		RunStateService secondInstance = new RunStateService(jobRunRepository, "", 300);
+		RunStateService firstInstance = new RunStateService(jobRunRepository, schedulerMetrics, "", 300);
+		RunStateService secondInstance = new RunStateService(jobRunRepository, schedulerMetrics, "", 300);
 		when(jobRunRepository.markRunning(anyLong(), anyString(), anyInt())).thenReturn(1);
 		when(jobRunRepository.findAttempt(anyLong())).thenReturn(1);
 
@@ -40,11 +44,12 @@ class RunStateServiceTest {
 		assertEquals(workerIds.getAllValues().get(0), workerIds.getAllValues().get(1));
 		assertNotEquals(workerIds.getAllValues().get(0), workerIds.getAllValues().get(2));
 		verify(jobRunRepository, times(3)).findAttempt(anyLong());
+		verify(schedulerMetrics, times(3)).recordRunStatus(JobRunStatus.RUNNING);
 	}
 
 	@Test
 	void doesNotReadAttemptWhenConditionalUpdateDidNotClaimRun() {
-		RunStateService runStateService = new RunStateService(jobRunRepository, "worker-one", 300);
+		RunStateService runStateService = new RunStateService(jobRunRepository, schedulerMetrics, "worker-one", 300);
 		when(jobRunRepository.markRunning(1L, "worker-one", 300)).thenReturn(0);
 
 		assertEquals(Optional.empty(), runStateService.markRunning(1L));

@@ -31,15 +31,17 @@ public class RecoveryService {
 	private final OutboxEventRepository outboxEventRepository;
 	private final ObjectMapper objectMapper;
 	private final WorkerHeartbeat workerHeartbeat;
+	private final SchedulerMetrics metrics;
 	private final String topic;
 
 	public RecoveryService(JobRunRepository jobRunRepository, OutboxEventRepository outboxEventRepository,
-			ObjectMapper objectMapper, WorkerHeartbeat workerHeartbeat,
+			ObjectMapper objectMapper, WorkerHeartbeat workerHeartbeat, SchedulerMetrics metrics,
 			@Value("${scheduler.kafka.topic:job.due}") String topic) {
 		this.jobRunRepository = jobRunRepository;
 		this.outboxEventRepository = outboxEventRepository;
 		this.objectMapper = objectMapper;
 		this.workerHeartbeat = workerHeartbeat;
+		this.metrics = metrics;
 		this.topic = topic;
 	}
 
@@ -69,6 +71,7 @@ public class RecoveryService {
 		for (JobRun run : runsToRecover.values()) {
 			Job job = run.getJob();
 			run.setStatus(JobRunStatus.PENDING);
+			metrics.recordRunStatus(JobRunStatus.PENDING);
 			run.setStartedAt(null);
 			run.setLeaseExpiresAt(null);
 			run.setWorkerId(null);
