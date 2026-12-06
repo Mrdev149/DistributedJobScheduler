@@ -17,19 +17,28 @@ A multi-tenant job scheduler that lets users schedule HTTP webhooks to run at a 
 
 ```mermaid
 flowchart LR
-    Client[API client] -->|X-API-Key| Auth[API-key authentication and tenant resolution]
-    Auth --> API[Job REST API]
-    API --> Service[Job services]
-    Service --> DB[(PostgreSQL: jobs, runs, outbox)]
-    Loop[Scheduler loop] -->|claim due jobs| DB
-    DB -->|transactional event| Outbox[Outbox relay]
-    Outbox --> Kafka[(Kafka)]
-    Kafka --> Worker[Job worker]
-    Worker -->|HTTP request| Webhook[Customer webhook]
-    Service --> Redis[(Redis: rate limits)]
-    Worker --> Redis
-    Recovery[Lease-based recovery] --> DB
-    API --> Metrics[Actuator and Micrometer]
+  Client[API client] -->|X-API-Key| Auth[API-key auth<br/>tenant resolution]
+  Auth --> API[Job REST API]
+  API --> Svc[Job services]
+  API --> Metrics[Actuator / Micrometer]
+  Svc -->|create / pause / cancel| PG[(PostgreSQL<br/>jobs, runs, outbox)]
+  Svc -->|rate limit| Redis[(Redis<br/>rate limits + heartbeats)]
+
+  subgraph Instance["App instance (x N)"]
+    Loop[Scheduler loop] -->|claim due jobs<br/>SKIP LOCKED| PG
+    Relay[Outbox relay]
+    Worker[Job worker]
+    Recovery[Lease and heartbeat recovery]
+  end
+
+  PG -->|transactional event| Relay
+  Relay --> Kafka[(Kafka<br/>job.due, retry topics, DLT)]
+  Kafka --> Worker
+  Worker -->|conditional update,<br/>record result| PG
+  Worker -->|heartbeat| Redis
+  Worker -->|HTTP POST| Hook[Customer webhook]
+  Recovery -->|reset expired runs,<br/>enqueue via outbox| PG
+  Recovery -->|read heartbeats| Redis
 ```
 
 The API resolves tenant identity from the API key on the server. Job lookups and state changes are scoped by both job ID and authenticated tenant ID, so a client cannot select another tenant through a request parameter or body field. The scheduler claims due jobs in PostgreSQL and records each run and its outbox event in the same transaction. The outbox relay publishes events to Kafka; workers make the webhook request and record the run result. Recovery handles work left behind by interrupted workers. Metrics include run-state counters, claim-latency timers, and the current unpublished outbox backlog.
