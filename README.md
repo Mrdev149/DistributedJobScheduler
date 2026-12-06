@@ -1,17 +1,17 @@
 # Distributed Job Scheduler
 
-A multi-tenant job scheduler that delivers HTTP webhooks at a requested time or on a recurring fixed interval. It provides a REST API for managing jobs and tracking their runs, then dispatches due work asynchronously through Kafka. Tenant data is isolated using API keys, and PostgreSQL-backed claims and an outbox help ensure that work is not lost between scheduling and message publication.
+A multi-tenant job scheduler that lets users schedule HTTP webhooks to run at a specific time or repeatedly at fixed intervals. Users can create, pause, resume, and cancel jobs through REST APIs, as well as track their execution history. The scheduler uses Kafka to process jobs asynchronously and PostgreSQL to manage job scheduling and prevent duplicate executions. API-key-based authentication keeps each tenant's data isolated, while a transactional outbox helps ensure scheduled jobs are reliably sent for processing.
 
 ## Tech stack
 
 - **Java 21** and **Spring Boot 3.5** for the application and REST API.
-- **Spring Web, Validation, and Security** for HTTP endpoints, request validation, and API-key authentication.
-- **PostgreSQL 16** for jobs, run history, and the transactional outbox; **Spring Data JPA** and **Flyway** provide persistence and schema migrations.
-- **Apache Kafka 3.8** for asynchronous job delivery, worker retries, and dead-letter handling.
-- **Redis 7.4** for tenant rate limiting and worker heartbeats.
-- **Spring Boot Actuator and Micrometer** for health checks and scheduler metrics.
-- **Maven** for builds; **Testcontainers** for integration tests against PostgreSQL, Kafka, and Redis.
-- **Docker Compose** for the local PostgreSQL, Kafka, and Redis services.
+  - **Spring Web, Validation, and Security** for HTTP endpoints, request validation, and API-key authentication.
+  - **PostgreSQL 16** for jobs, run history, and the transactional outbox; **Spring Data JPA** and **Flyway** provide persistence and schema migrations.
+  - **Apache Kafka 3.8** for asynchronous job delivery, worker retries, and dead-letter handling.
+  - **Redis 7.4** for tenant rate limiting and worker heartbeats.
+  - **Spring Boot Actuator and Micrometer** for health checks and scheduler metrics.
+  - **Maven** for builds; **Testcontainers** for integration tests against PostgreSQL, Kafka, and Redis.
+  - **Docker Compose** for the local PostgreSQL, Kafka, and Redis services.
 
 ## Architecture
 
@@ -39,7 +39,7 @@ The API resolves tenant identity from the API key on the server. Job lookups and
 ### Requirements
 
 - Java 21
-- Docker Desktop (or another Docker Compose-compatible runtime)
+  - Docker Desktop (or another Docker Compose-compatible runtime)
 
 ### Start the local dependencies
 
@@ -118,19 +118,19 @@ The optional `tenantId` query parameter is not part of the API contract and cann
 ## Design decisions
 
 1. **PostgreSQL `SKIP LOCKED` instead of a Redis lock:** claiming and state changes happen in one database transaction, and database locks disappear if a node crashes.
-2. **Unique `(job_id, scheduled_for)` constraint:** PostgreSQL guarantees that each scheduled occurrence has at most one run.
-3. **Conditional worker updates:** a worker can start only an eligible run, making at-least-once Kafka delivery idempotent.
-4. **Transactional outbox:** the job claim and event are committed together, avoiding a gap between database changes and Kafka publication.
-5. **Database time:** due-job decisions use PostgreSQL time so nodes with different local clocks agree.
-6. **Interfaces for external systems:** Kafka, HTTP, and Redis integrations can be replaced or faked without changing business logic.
+   2. **Unique `(job_id, scheduled_for)` constraint:** PostgreSQL guarantees that each scheduled occurrence has at most one run.
+   3. **Conditional worker updates:** a worker can start only an eligible run, making at-least-once Kafka delivery idempotent.
+   4. **Transactional outbox:** the job claim and event are committed together, avoiding a gap between database changes and Kafka publication.
+   5. **Database time:** due-job decisions use PostgreSQL time so nodes with different local clocks agree.
+   6. **Interfaces for external systems:** Kafka, HTTP, and Redis integrations can be replaced or faked without changing business logic.
 
 ## Metrics
 
 The following meters are available from the authenticated Actuator metrics endpoint (`GET /actuator/metrics/{name}`):
 
 - `scheduler.runs`, tagged with the run `status`.
-- `scheduler.claim.latency`, a timer around scheduler claim batches.
-- `scheduler.outbox.backlog`, the current number of `NEW` outbox events.
+  - `scheduler.claim.latency`, a timer around scheduler claim batches.
+  - `scheduler.outbox.backlog`, the current number of `NEW` outbox events.
 
 Health and metrics are the only exposed Actuator endpoints. Metrics access requires a configured API key.
 
